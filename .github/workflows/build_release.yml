@@ -18,9 +18,8 @@ jobs:
       contents: write                # необходимо для push тегов и релизов
     env:
       PROJECT_NAME: ${{ github.event.repository.name }}  # имя репозитория
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true   # убирает все предупреждения Node 20
     steps:
-   
+
       - name: Git config (long paths + symlinks)
         shell: bash
         run: |
@@ -191,7 +190,15 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.x'
+
+      - name: Cache pip
+        uses: actions/cache@v3
+        with:
+          path: ~\AppData\Local\pip\Cache
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
 
       - name: Install dependencies
         run: |

@@ -7,7 +7,7 @@
 #-------------------------------------------------------------------------------
 
 title = "SpeedVideoJoiner"
-ver = "v26.08.1"
+ver = "v26.11.0"
 
 #------------------------------Импорт модулей-----------------------------------
 
@@ -32,56 +32,17 @@ from PyQt6.QtWidgets import (
     QPushButton, QLabel, QLineEdit, QFileDialog, QProgressBar,
     QDoubleSpinBox, QSpinBox, QMessageBox, QTextEdit, QGroupBox,
     QComboBox, QSizePolicy, QListWidget, QAbstractItemView, QCheckBox,
-    QRadioButton, QButtonGroup
+    QRadioButton, QButtonGroup, QDateTimeEdit
 )
-from PyQt6.QtCore import QThread, pyqtSignal, QObject, Qt, QSettings, QTimer, QEvent
+from PyQt6.QtCore import QThread, pyqtSignal, QObject, Qt, QSettings, QTimer, QEvent, QDate, QTime, QDateTime
 from PyQt6.QtGui import QFont, QColor, QDragEnterEvent, QDropEvent, QKeyEvent, QIcon
-
-#-------------------------------------------------------------------------------
 
 # ---------- Общие функции приложения: обновление, запуск, сообщения -----------
 class Application:
     """Общие функции приложения: обновление, запуск, сообщения."""
 
     @staticmethod
-    def cleanup_old_backup():
-        """Удаляет предыдущий .old файл, оставшийся после обновления."""
-        old_path = sys.argv[0] + ".old"
-        if not os.path.exists(old_path):
-            return
-        try:
-            if send2trash:
-                send2trash.send2trash(old_path)
-            else:
-                os.remove(old_path)
-        except Exception:
-            pass
-
-    @staticmethod
-    def cleanup_new_exe():
-        """Удаляет временный _new.exe файл, оставшийся после неудачного обновления."""
-        if not Application.is_exe():
-            return
-        current_exe = sys.argv[0]
-        dir_name = os.path.dirname(current_exe)
-        new_exe_path = os.path.join(dir_name, f"{title}_new.exe")
-        if os.path.exists(new_exe_path):
-            try:
-                if send2trash:
-                    send2trash.send2trash(new_exe_path)
-                else:
-                    os.remove(new_exe_path)
-            except Exception:
-                pass
-
-    @staticmethod
-    def is_exe():
-        """Проверяет, является ли текущий исполняемый файл .exe."""
-        target = os.path.abspath(sys.argv[0])
-        return os.path.splitext(target)[1].lower() == '.exe'
-
-    @staticmethod
-    def do_restart(new_exe_path):
+    def restart_program(new_exe_path):
         """Запускает новый исполняемый файл и завершает текущий процесс."""
         Application.launch_new_version(new_exe_path)
         QTimer.singleShot(500, lambda: QApplication.quit())
@@ -103,6 +64,43 @@ class Application:
             creationflags=subprocess.DETACHED_PROCESS,
             close_fds=True
         )
+
+    @staticmethod
+    def cleanup_old_backup():
+        """Удаляет предыдущий .old файл, оставшийся после обновления."""
+        old_path = sys.argv[0] + ".old"
+        if not os.path.exists(old_path):
+            return
+        try:
+            send2trash.send2trash(old_path)
+        except Exception:
+            try:
+                os.remove(old_path)
+            except Exception:
+                pass
+
+    @staticmethod
+    def cleanup_new_exe():
+        """Удаляет временный _new.exe файл, оставшийся после неудачного обновления."""
+        if not Application.is_exe():
+            return
+        current_exe = sys.argv[0]
+        dir_name = os.path.dirname(current_exe)
+        new_exe_path = os.path.join(dir_name, f"{title}_new.exe")
+        if os.path.exists(new_exe_path):
+            try:
+                send2trash.send2trash(new_exe_path)
+            except Exception:
+                try:
+                    os.remove(new_exe_path)
+                except Exception:
+                    pass
+
+    @staticmethod
+    def is_exe():
+        """Проверяет, является ли текущий исполняемый файл .exe."""
+        target = os.path.abspath(sys.argv[0])
+        return os.path.splitext(target)[1].lower() == '.exe'
 
     @staticmethod
     def message(text="Ошибка!", timeout=4, parent=None):
@@ -283,8 +281,6 @@ class VideoTools:
         args = ['ffmpeg', '-y']
         args += ['-f', 'concat', '-safe', '0', '-i', list_path]
 
-        # Фильтры
-        video_filter = f"setpts={1/speed}*PTS"
         audio_filter_parts = []
         if include_audio:
             s = speed
@@ -299,6 +295,7 @@ class VideoTools:
 
         # Применяем фильтры только если скорость != 1.0
         if speed != 1.0:
+            video_filter = f"setpts={1/speed}*PTS"
             if audio_filter_parts:
                 audio_filter = ','.join(audio_filter_parts)
                 args += ['-filter_complex', f'[0:v]{video_filter}[v];[0:a]{audio_filter}[a]']
@@ -312,8 +309,6 @@ class VideoTools:
             args += ['-map', '0:v']
             if include_audio:
                 args += ['-map', '0:a']
-            else:
-                args += ['-an']
 
         # Кодек видео
         args += ['-c:v', vcodec]
@@ -386,6 +381,14 @@ class EncodeWorker(QObject):
             return int(numbers[-1])
         return -1
 
+    @staticmethod
+    def extract_last_number_str(filename_no_ext: str) -> str:
+        """Возвращает последнюю группу цифр как строку (с ведущими нулями) или ''."""
+        numbers = re.findall(r'\d+', filename_no_ext)
+        if numbers:
+            return numbers[-1]
+        return ""
+
     def cancel(self):
         self._is_canceled = True
         # Сигналы сброса прогресса
@@ -398,9 +401,9 @@ class EncodeWorker(QObject):
                     self._process.stdin.flush()
             except Exception:
                 pass
-            # Ждём до 10 секунд
+            # Ждём до 3 секунд
             try:
-                self._process.wait(timeout=10)
+                self._process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 # Если не завершился, шлём более жёсткий сигнал
                 try:
@@ -671,6 +674,9 @@ class EncodeWorker(QObject):
 
                 dur, valid = VideoTools.get_video_info(f)
 
+                if self._is_canceled:
+                    return None
+
                 if valid:
                     with lock:
                         total_src_duration += dur
@@ -810,7 +816,7 @@ class EncodeWorker(QObject):
                             if dt_real > 0 and dt_video > 0:
                                 speed_samples.append((now_real, current_video_time))
                                 # Окно анализа — 60 секунд
-                                while speed_samples and (now_real - speed_samples[0][0]) > 60:
+                                while speed_samples and (now_real - speed_samples[0][0]) > 120:
                                     speed_samples.pop(0)
                         last_real_time = now_real
                         last_video_time = current_video_time
@@ -877,10 +883,21 @@ class EncodeWorker(QObject):
                 elif self._process.returncode == 0:
                     self.progress.emit(100)
                     if self.sort_mode == 1 and files:
-                        max_num = max(self.extract_last_number(os.path.splitext(os.path.basename(f))[0]) for f in files)
-                        new_num_str = str(max_num).zfill(6)
-                        self.update_last_number.emit(new_num_str)
-                        self.update_last_number_file.emit(new_num_str)
+                        # Ищем файл с максимальным числовым номером,
+                        # но сохраняем его исходное строковое представление
+                        # (с ведущими нулями: "06" → "06", "000404" → "000404").
+                        best_num = -1
+                        best_name = ""
+                        for f in files:
+                            name = os.path.splitext(os.path.basename(f))[0]
+                            num = self.extract_last_number(name)
+                            if num != -1 and num > best_num:
+                                best_num = num
+                                best_name = name
+                        if best_num != -1:
+                            new_num_str = self.extract_last_number_str(best_name)
+                            self.update_last_number.emit(new_num_str)
+                            self.update_last_number_file.emit(new_num_str)
                     self.finished.emit(True, f"Обработка завершена за {total_str} (кодирование {encode_str}).")
                 else:
                     err_detail = "\n".join(self._error_lines[-3:]) if self._error_lines else "см. лог"
@@ -925,6 +942,12 @@ class MainWindow(QMainWindow):
         self._last_progress = 0
         self._show_eta = False
         self._ignore_worker_signals = False
+
+        # Флаги ручного выбора даты в календаре (для unicode-режима)
+        self._start_date_user_changed = False
+        self._end_date_user_changed = False
+        self._last_number_before_unicode = ""
+        self._end_number_before_unicode = ""
 
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
@@ -1019,7 +1042,7 @@ class MainWindow(QMainWindow):
 
         self.sort_btn_group = QButtonGroup()
         self.sort_asc_radio = QRadioButton("По возрастанию")
-        self.sort_num_radio = QRadioButton("Порядковый номер с")
+        self.sort_num_radio = QRadioButton("Порядковый номер (")
         self.sort_btn_group.addButton(self.sort_asc_radio, 0)
         self.sort_btn_group.addButton(self.sort_num_radio, 1)
 
@@ -1027,24 +1050,61 @@ class MainWindow(QMainWindow):
 
         num_line_layout = QHBoxLayout()
         num_line_layout.addWidget(self.sort_num_radio)
+
+        # Отрицательный отступ: сдвигает чекбокс вплотную к тексту радиокнопки
+        num_line_layout.addSpacing(-10)
+
+        # Галочка «в Unicode» — при включении line edits заменяются календарями
+        self.unicode_check = QCheckBox("в Unix timestamp) c")
+
+        # Уменьшаем зазор между индикатором чекбокса и его текстом (по умолчанию ~6 px)
+        self.unicode_check.setStyleSheet("QCheckBox { spacing: 2px; }")
+
+        self.unicode_check.setToolTip(
+            "Показывать календари вместо полей ввода номеров.\n"
+            "Выбранная дата записывается как Unix timestamp (секунды с 1970)."
+        )
+        self.unicode_check.toggled.connect(self.toggle_unicode_mode)
+        num_line_layout.addWidget(self.unicode_check)
+
+        # --- Стартовое значение: поле ввода ИЛИ календарь ---
         self.last_number_edit = RuLineEdit()
         self.last_number_edit.setPlaceholderText("Введите №")
-        self.last_number_edit.setFixedWidth(80)
+        self.last_number_edit.setFixedWidth(85)
         self.last_number_edit.setToolTip("Последний обработанный номер")
         if self.saved_last_number:
             self.last_number_edit.setText(self.saved_last_number)
         num_line_layout.addWidget(self.last_number_edit)
 
+        self.date_picker_start = RuDateTimeEdit()
+        self.date_picker_start.setCalendarPopup(True)
+        self.date_picker_start.setDisplayFormat("dd.MM.yyyy HH:mm:ss")
+        self.date_picker_start.setDateTime(QDateTime.currentDateTime())
+        self.date_picker_start.setToolTip("Последний обработанный номер в Unix timestamp")
+        self.date_picker_start.setFixedWidth(140)
+        self.date_picker_start.dateTimeChanged.connect(self.on_start_date_selected)
+        num_line_layout.addWidget(self.date_picker_start)
+
         self.label_po = QLabel("по")
         num_line_layout.addWidget(self.label_po)
 
+        # --- Конечное значение: поле ввода ИЛИ календарь ---
         self.end_number_edit = RuLineEdit()
         self.end_number_edit.setPlaceholderText("Введите №")
-        self.end_number_edit.setFixedWidth(80)
+        self.end_number_edit.setFixedWidth(85)
         self.end_number_edit.setToolTip("Конечный обрабатываемый номер")
         if self.saved_end_number:
             self.end_number_edit.setText(self.saved_end_number)
         num_line_layout.addWidget(self.end_number_edit)
+
+        self.date_picker_end = RuDateTimeEdit()
+        self.date_picker_end.setCalendarPopup(True)
+        self.date_picker_end.setDisplayFormat("dd.MM.yyyy HH:mm:ss")
+        self.date_picker_end.setDateTime(QDateTime.currentDateTime())
+        self.date_picker_end.setToolTip("Конечный обрабатываемый номер в Unix timestamp")
+        self.date_picker_end.setFixedWidth(140)
+        self.date_picker_end.dateTimeChanged.connect(self.on_end_date_selected)
+        num_line_layout.addWidget(self.date_picker_end)
 
         self.dup_to_folder_check = QCheckBox("Дублировать в папку")
         self.dup_to_folder_check.setChecked(self.saved_dup_to_folder)
@@ -1070,6 +1130,32 @@ class MainWindow(QMainWindow):
         self._empty_hint_label.setVisible(self.folder_list.count() == 0)
 
         self.try_read_last_number_from_folder()
+
+        # Восстанавливаем сохранённую дату в календарях.
+        # ВАЖНО: блокируем сигналы, иначе setDateTime вызовет on_start_date_selected,
+        # который перезапишет last_number_edit таймстампом (даже в обычном режиме).
+        self.date_picker_start.blockSignals(True)
+        self.date_picker_end.blockSignals(True)
+        if self.saved_last_datetime > 0:
+            self.date_picker_start.setDateTime(QDateTime.fromSecsSinceEpoch(self.saved_last_datetime))
+        if self.saved_end_datetime > 0:
+            self.date_picker_end.setDateTime(QDateTime.fromSecsSinceEpoch(self.saved_end_datetime))
+        self.date_picker_start.blockSignals(False)
+        self.date_picker_end.blockSignals(False)
+
+        # Восстанавливаем галочку «в Unicode».
+        # Перед toggle запоминаем текущее содержимое полей — иначе при enabled=False
+        # toggle затрёт восстановленное last_number пустой строкой
+        # (изначально _last_number_before_unicode = "").
+        self._last_number_before_unicode = self.last_number_edit.text().strip()
+        self._end_number_before_unicode = self.end_number_edit.text().strip()
+        self._start_date_user_changed = False
+        self._end_date_user_changed = False
+
+        self.unicode_check.blockSignals(True)
+        self.unicode_check.setChecked(self.saved_unicode_mode)
+        self.unicode_check.blockSignals(False)
+        self.toggle_unicode_mode(self.saved_unicode_mode)
 
         # --- Строка: Ускорение, Целевой FPS, Звук ---
         common_layout = QHBoxLayout()
@@ -1170,10 +1256,102 @@ class MainWindow(QMainWindow):
         return filename
 
     def toggle_last_number_field(self, mode_id):
-        self.last_number_edit.setEnabled(mode_id == 1)
-        self.end_number_edit.setEnabled(mode_id == 1)
-        self.label_po.setEnabled(mode_id == 1)
-        self.dup_to_folder_check.setEnabled(mode_id == 1)
+        enabled = (mode_id == 1)
+        self.last_number_edit.setEnabled(enabled)
+        self.end_number_edit.setEnabled(enabled)
+        self.label_po.setEnabled(enabled)
+        self.dup_to_folder_check.setEnabled(enabled)
+        self.unicode_check.setEnabled(enabled)
+        self.date_picker_start.setEnabled(enabled)
+        self.date_picker_end.setEnabled(enabled)
+
+    def on_start_date_selected(self, dt):
+        """Записывает выбранную начальную дату в last_number_edit как Unix timestamp."""
+        timestamp = dt.toSecsSinceEpoch()
+        self.last_number_edit.setText(str(timestamp))
+        self._start_date_user_changed = True
+        self.append_log(
+            f"Начальная дата: {dt.toString('dd.MM.yyyy HH:mm:ss')} → {timestamp}",
+            False
+        )
+
+    def on_end_date_selected(self, dt):
+        """Записывает выбранную конечную дату в end_number_edit как Unix timestamp."""
+        timestamp = dt.toSecsSinceEpoch()
+        self.end_number_edit.setText(str(timestamp))
+        self._end_date_user_changed = True
+        self.append_log(
+            f"Конечная дата: {dt.toString('dd.MM.yyyy HH:mm:ss')} → {timestamp}",
+            False
+        )
+
+    def _sync_ts_field_to_picker(self, field, picker, default_dt):
+        """Программно синхронизирует календарь с полем, НЕ трогая поле.
+
+        Если поле содержит положительный timestamp — устанавливает его в календарь.
+        Если поле пустое или "0" — ставит default_dt в календарь,
+        но поле оставляет как есть ("0"/"") — оно должно сохраниться при выходе.
+        """
+        text = field.text().strip()
+        try:
+            ts = int(text)
+        except (ValueError, TypeError):
+            ts = 0
+
+        picker.blockSignals(True)
+        if ts > 0:
+            picker.setDateTime(QDateTime.fromSecsSinceEpoch(ts))
+        else:
+            picker.setDateTime(default_dt)
+        picker.blockSignals(False)
+
+    def toggle_unicode_mode(self, enabled):
+        """Переключает видимость: поля ввода ↔ календари."""
+
+        self.last_number_edit.setVisible(False)
+        self.end_number_edit.setVisible(False)
+        self.date_picker_start.setVisible(False)
+        self.date_picker_end.setVisible(False)
+
+        if enabled:
+            # Запоминаем исходное содержимое полей — при выходе восстановим,
+            # если пользователь не менял календарь
+            self._last_number_before_unicode = self.last_number_edit.text().strip()
+            self._end_number_before_unicode = self.end_number_edit.text().strip()
+            self._start_date_user_changed = False
+            self._end_date_user_changed = False
+
+            self.date_picker_start.setVisible(True)
+            self.date_picker_end.setVisible(True)
+
+            # "0"/"" → календарь покажет дефолт, но поле останется "0"/""
+            today_start = QDateTime(QDate.currentDate(), QTime(0, 0, 0))
+            self._sync_ts_field_to_picker(
+                self.last_number_edit, self.date_picker_start, today_start
+            )
+            now_dt = QDateTime.currentDateTime()
+            self._sync_ts_field_to_picker(
+                self.end_number_edit, self.date_picker_end, now_dt
+            )
+        else:
+            self.last_number_edit.setVisible(True)
+            self.end_number_edit.setVisible(True)
+
+            # Если пользователь выбрал дату — пишем timestamp.
+            # Если не выбирал — восстанавливаем исходное содержимое поля ("0"/""/старый ts).
+            if self._start_date_user_changed:
+                self.last_number_edit.setText(
+                    str(self.date_picker_start.dateTime().toSecsSinceEpoch())
+                )
+            else:
+                self.last_number_edit.setText(self._last_number_before_unicode)
+
+            if self._end_date_user_changed:
+                self.end_number_edit.setText(
+                    str(self.date_picker_end.dateTime().toSecsSinceEpoch())
+                )
+            else:
+                self.end_number_edit.setText(self._end_number_before_unicode)
 
     def try_read_last_number_from_folder(self):
         if not self.dup_to_folder_check.isChecked() or not self.sort_num_radio.isChecked():
@@ -1403,7 +1581,22 @@ class MainWindow(QMainWindow):
             self.progress_bar.setValue(0)
 
     def on_last_number_updated(self, new_number):
+        """Обновляет поле и (в unicode-режиме) календарь новым последним номером."""
         self.last_number_edit.setText(new_number)
+
+        # В unicode-режиме синхронизируем календарь, чтобы он отображал
+        # дату последнего обработанного файла
+        if self.unicode_check.isChecked():
+            try:
+                ts = int(str(new_number).strip())
+            except (ValueError, TypeError):
+                ts = 0
+            if ts > 0:
+                self.date_picker_start.blockSignals(True)
+                self.date_picker_start.setDateTime(QDateTime.fromSecsSinceEpoch(ts))
+                self.date_picker_start.blockSignals(False)
+                # Значение актуально — при выходе из unicode запишем его же
+                self._start_date_user_changed = True
 
     def cancel_processing(self):
         if self._worker:
@@ -1465,6 +1658,12 @@ class MainWindow(QMainWindow):
         self.saved_last_number = self.settings.value("last_number", "")
         self.saved_end_number = self.settings.value("end_number", "")
         self.saved_dup_to_folder = bool(int(self.settings.value("dup_to_folder", 0)))
+
+        # настройки для календарей
+        self.saved_last_datetime = int(self.settings.value("last_datetime", 0))
+        self.saved_end_datetime = int(self.settings.value("end_datetime", 0))
+        self.saved_unicode_mode = bool(int(self.settings.value("unicode_mode", 0)))
+
         geometry = self.settings.value("geometry")
         if geometry:
             self.restoreGeometry(geometry)
@@ -1500,6 +1699,12 @@ class MainWindow(QMainWindow):
         self.settings.setValue("last_number", self.last_number_edit.text().strip())
         self.settings.setValue("end_number", self.end_number_edit.text().strip())
         self.settings.setValue("dup_to_folder", int(self.dup_to_folder_check.isChecked()))
+
+        # настройки для календарей
+        self.settings.setValue("last_datetime", self.date_picker_start.dateTime().toSecsSinceEpoch())
+        self.settings.setValue("end_datetime", self.date_picker_end.dateTime().toSecsSinceEpoch())
+        self.settings.setValue("unicode_mode", int(self.unicode_check.isChecked()))
+
         super().closeEvent(event)
 
 # ----------------- Кастомный список с D&D и Delete -----------------
@@ -1674,6 +1879,14 @@ class RuTextEdit(QTextEdit):
         translate_context_menu(menu)
         menu.exec(event.globalPos())
 
+# --------------------------- Календарь ---------------------------
+class RuDateTimeEdit(QDateTimeEdit):
+    def contextMenuEvent(self, event):
+        line_edit = self.lineEdit()
+        menu = line_edit.createStandardContextMenu()
+        translate_context_menu(menu)
+        menu.exec(event.globalPos())
+
 #-------------------------------------------------------------------------------
 
 if __name__ == '__main__':
@@ -1698,7 +1911,7 @@ if __name__ == '__main__':
     update_thread = start_update_check(
         title, ver, window,
         log_callback=window.append_log,   # логирование в главное окно
-        on_restart=Application.do_restart             # функция перезапуска
+        on_restart=Application.restart_program             # функция перезапуска
     )
 
     Application.cleanup_old_backup() # Удаляем старый .old файл, оставшийся от предыдущего обновления
