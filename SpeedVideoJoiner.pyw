@@ -7,7 +7,7 @@
 #-------------------------------------------------------------------------------
 
 title = "SpeedVideoJoiner"
-ver = "v26.11.0"
+ver = "v26.12.0"
 
 #------------------------------Импорт модулей-----------------------------------
 
@@ -936,7 +936,22 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle(f"{self.app_title} {self.app_ver}")
-        self.settings = QSettings("VideoSpeedUp", "Config")
+        self.settings = QSettings(self.app_title, "Config")
+
+        # --- Миграция настроек со старого имени "VideoSpeedUp" ---
+        # Выполняется один раз: если в новой ветке реестра/ini ещё ничего нет,
+        # копируем все ключи из старой.
+        if not self.settings.allKeys():
+            old_settings = QSettings("VideoSpeedUp", "Config")
+            old_keys = old_settings.allKeys()
+            if old_keys:
+                for key in old_keys:
+                    self.settings.setValue(key, old_settings.value(key))
+                self.settings.sync() # сохранить в реестр
+
+                old_settings.clear() # очистить старое хранилище
+                old_settings.sync() # сохранить в реестр
+
         self._processing = False
 
         self._last_progress = 0
@@ -1671,6 +1686,7 @@ class MainWindow(QMainWindow):
             self.resize(820, 820)
 
     def closeEvent(self, event):
+
         if self._worker and self._processing:
             self._worker.cancel()
             if self._worker._process and self._worker._process.poll() is None:
@@ -1682,6 +1698,7 @@ class MainWindow(QMainWindow):
             if self._thread and self._thread.isRunning():
                 self._thread.quit()
                 self._thread.wait(3000)
+
         self.settings.setValue("geometry", self.saveGeometry())
         sources = [self.folder_list.item(i).text() for i in range(self.folder_list.count())]
         self.settings.setValue("sources", sources)
@@ -1689,9 +1706,11 @@ class MainWindow(QMainWindow):
         self.settings.setValue("encoding_enabled", int(self.encoding_group.isChecked()))
         self.settings.setValue("speed", self.speed_spin.value())
         self.settings.setValue("fps", self.fps_spin.value())
+
         idx = self.codec_combo.currentIndex()
         if 0 <= idx < len(self.available_codec_ids):
             self.settings.setValue("codec_id", self.available_codec_ids[idx])
+
         self.settings.setValue("quality", self.quality_spin.value())
         self.settings.setValue("preset", self.preset_combo.currentText())
         self.settings.setValue("include_audio", int(self.audio_check.isChecked()))
